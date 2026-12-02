@@ -27,7 +27,7 @@
     svg: $("map"), mapWrap: $("mapWrap"), overlay: $("overlay"), menu: $("menu"),
     results: $("results"), hud: $("hud"), score: $("score"), timer: $("timer"),
     prompt: $("prompt"), promptName: $("promptName"), promptTries: $("promptTries"),
-    typePanel: $("typePanel"), answer: $("answer"), foundList: $("foundList"),
+    typePanel: $("typePanel"), answer: $("answer"),
     progressBar: $("progressBar"), tooltip: $("tooltip"), bestLine: $("bestLine"),
     showResults: $("showResults"),
   };
@@ -78,6 +78,7 @@
   const coastLayer = zoomLayer.append("g");
   const countryLayer = zoomLayer.append("g");
   const markerLayer = zoomLayer.append("g");
+  const labelLayer = zoomLayer.append("g").attr("class", "labels");
   let projection = d3.geoAzimuthalEqualArea();
   const path = d3.geoPath(projection);
   let zoomK = 1;
@@ -92,6 +93,7 @@
       zoomK = e.transform.k;
       zoomLayer.attr("transform", e.transform);
       markerLayer.selectAll("circle").attr("r", markerRadius() / zoomK);
+      labelLayer.selectAll("g.label").attr("transform", labelTransform);
       hideTooltip();
     });
   svg.call(zoom).on("dblclick.zoom", null);
@@ -122,9 +124,12 @@
     const { width, height } = el.svg.getBoundingClientRect();
     if (!width || !height) return;
     const pad = Math.min(width, height) * 0.03;
+    // Keep the map clear of the answer bar / prompt floating at the top.
+    const bar = [el.typePanel, el.prompt].find((n) => !n.hidden);
+    const top = bar ? Math.max(pad, bar.offsetTop + bar.offsetHeight + 4) : pad;
     const r = S.region;
     if (r.rotate) projection.rotate(r.rotate);
-    projection.fitExtent([[pad, pad], [width - pad, height - pad]],
+    projection.fitExtent([[pad, top], [width - pad, height - pad]],
       r.fit ? { type: "MultiPoint", coordinates: r.fit }
         : { type: "FeatureCollection", features: S.features });
 
@@ -168,7 +173,104 @@
         c.marker = this;
       });
 
+    S.drawWidth = width;
+    S.countries.forEach((c) => { c.labelAt = null; c.labelEdge = null; }); // projection changed
     paintAll();
+  }
+
+  // ----------------------------------------------------------------- labels
+  // A place's name is written on the map once it's answered (and for every
+  // place when the quiz is over). Labels keep the same on-screen size at any
+  // zoom level, so zooming in pulls crowded labels apart.
+  const LABEL_WRAP = 14; // names longer than this go on two lines
+
+  // A point well inside the place's largest part: of a grid of candidates
+  // inside the outline, the one furthest from the edge. Centroids can fall
+  // outside curved shapes (Croatia, Chile, Vietnam...).
+  function labelPoint(c) {
+    if (c.marker) return [+c.marker.getAttribute("cx"), +c.marker.getAttribute("cy")];
+    const parts = c.features.flatMap((f) => f.geometry.type === "MultiPolygon"
+      ? f.geometry.coordinates.map((coordinates) => ({ type: "Polygon", coordinates }))
+      : [f.geometry]);
+    const main = parts.reduce((a, b) => (d3.geoArea(b) > d3.geoArea(a) ? b : a));
+    const fallback = projection(d3.geoCentroid(main)) || path.centroid(main);
+    const ring = main.coordinates[0].map((p) => projection(p)).filter(Boolean);
+    if (ring.length < 4) return fallback;
+    const xs = ring.map((p) => p[0]), ys = ring.map((p) => p[1]);
+    const [x0, x1, y0, y1] = [d3.min(xs), d3.max(xs), d3.min(ys), d3.max(ys)];
+    const { width } = el.svg.getBoundingClientRect();
+    if (x1 - x0 > width / 2) return fallback; // split by the map's edge
+    const step = Math.max(1, Math.floor(ring.length / 400));
+    const edge = ring.filter((_, i) => i % step === 0);
+    const distToEdge = ([x, y]) => {
+      let best = Infinity;
+      for (let i = 0, j = edge.length - 1; i < edge.length; j = i++) {
+        const [ax, ay] = edge[j], [bx, by] = edge[i];
+        const dx = bx - ax, dy = by - ay;
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+        best = Math.min(best, Math.hypot(x - ax - t * dx, y - ay - t * dy));
+      }
+      return best;
+    };
+    let best = null, bestD = -1;
+    const N = 24;
+    for (let i = 0; i <= N; i++) {
+      for (let j = 0; j <= N; j++) {
+        const p = [x0 + ((x1 - x0) * i) / N, y0 + ((y1 - y0) * j) / N];
+        if (!d3.polygonContains(ring, p)) continue;
+        const d = distToEdge(p);
+        if (d > bestD) { bestD = d; best = p; }
+      }
+    }
+    return best || fallback;
+  }
+
+  function labelLines(name) {
+    if (name.length <= LABEL_WRAP || !name.includes(" ")) return [name];
+    // break at the space closest to the middle
+    const mid = name.length / 2;
+    let cut = -1;
+    for (let i = 0; i < name.length; i++) {
+      if (name[i] === " " && (cut < 0 || Math.abs(i - mid) < Math.abs(cut - mid))) cut = i;
+    }
+    return [name.slice(0, cut), name.slice(cut + 1)];
+  }
+
+  function labelTransform(c) {
+    if (!c.labelAt) c.labelAt = labelPoint(c);
+    const [x, y] = c.labelAt;
+    return `translate(${x},${y}) scale(${1 / zoomK})`;
+  }
+
+  function renderLabels() {
+    const shown = S.countries.filter((c) => c.status);
+    labelLayer.selectAll("g.label")
+      .data(shown, (c) => c.name)
+      .join((enter) => enter.append("g").each(function (c) {
+        const lines = labelLines(c.name);
+        const text = d3.select(this).append("text");
+        lines.forEach((line, i) => text.append("tspan")
+          .attr("x", 0)
+          .attr("dy", i === 0 ? `${0.35 - (lines.length - 1) * 0.55}em` : "1.1em")
+          .text(line));
+      }))
+      .attr("class", (c) => `label${c.marker ? " small" : ""} s-${c.status}`)
+      .attr("transform", labelTransform)
+      .each(keepInside);
+  }
+
+  // Shift a label sideways so it isn't cut off by the map's left/right edge
+  // (e.g. Seychelles on a phone). Measured at the default zoom.
+  function keepInside(c) {
+    const text = this.firstChild;
+    if (c.labelEdge === S.drawWidth) return; // already placed for this size
+    c.labelEdge = S.drawWidth;
+    const half = text.getBBox().width / 2;
+    const x = c.labelAt[0], margin = 4;
+    let dx = 0;
+    if (x - half < margin) dx = margin - (x - half);
+    else if (x + half > S.drawWidth - margin) dx = S.drawWidth - margin - (x + half);
+    d3.select(text).selectAll("tspan").attr("x", dx);
   }
 
   // ---------------------------------------------------------------- painting
@@ -182,7 +284,7 @@
       n.classList.toggle("interactive", S.running && S.mode === "click" && !c.status);
     }
   }
-  function paintAll() { S.countries.forEach(paint); }
+  function paintAll() { S.countries.forEach(paint); renderLabels(); }
 
   function pulse(c, cls) {
     for (const n of nodesOf(c)) {
@@ -230,10 +332,10 @@
     if (c && !c.status) {
       c.status = "good";
       paint(c);
+      renderLabels();
       el.answer.value = "";
       el.answer.classList.add("hit");
       setTimeout(() => el.answer.classList.remove("hit"), 250);
-      renderList();
       updateScore();
       if (S.countries.every((x) => x.status)) endGame("complete");
     }
@@ -274,6 +376,7 @@
     if (c === target) {
       target.status = ["good", "ok", "meh"][S.tries];
       paint(target);
+      renderLabels();
       updateScore();
       return nextTarget();
     }
@@ -283,6 +386,7 @@
     if (S.tries >= MAX_TRIES) {
       target.status = "bad";
       paint(target);
+      renderLabels();
       pulse(target, "flash");
       updateScore();
       nextTarget();
@@ -300,32 +404,6 @@
     const n = correctCount(), total = S.countries.length;
     el.score.textContent = `${n}/${total}`;
     el.progressBar.style.width = `${(100 * n) / total}%`;
-  }
-
-  function renderList() {
-    const byName = new Map(S.countries.map((c) => [c.name, c]));
-    const groups = S.region.groups
-      ? Object.entries(S.region.groups).map(([title, names]) => [title, names.map((n) => byName.get(n))])
-      : [[null, S.countries]];
-    const items = [];
-    for (const [title, list] of groups) {
-      if (title) {
-        const h = document.createElement("li");
-        h.className = "group";
-        const found = list.filter((c) => c.status === "good").length;
-        h.textContent = `${title} · ${found}/${list.length}`;
-        items.push(h);
-      }
-      const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name));
-      for (const c of sorted) {
-        const li = document.createElement("li");
-        if (c.status === "good") { li.textContent = c.name; li.className = "found"; }
-        else if (S.over) { li.textContent = c.name; li.className = "missed"; }
-        items.push(li);
-      }
-    }
-    el.foundList.classList.toggle("grouped", !!S.region.groups);
-    el.foundList.replaceChildren(...items);
   }
 
   function tick() {
@@ -349,13 +427,11 @@
     el.hud.hidden = false;
     el.typePanel.hidden = S.mode !== "type";
     el.prompt.hidden = S.mode !== "click";
-    // The side panel changes the map's size, so re-fit before playing.
     requestAnimationFrame(drawMap);
 
     if (S.mode === "type") {
       el.answer.value = "";
       el.answer.disabled = false;
-      renderList();
       setTimeout(() => el.answer.focus(), 0);
     } else {
       S.countries.forEach((c) => (c.tries = 0));
@@ -385,7 +461,7 @@
     paintAll();
     el.answer.disabled = true;
     el.prompt.hidden = true;
-    if (S.mode === "type") renderList();
+    el.typePanel.hidden = true;
 
     const n = correctCount(), total = S.countries.length;
     const firstTry = S.countries.filter((c) => c.status === "good").length;
@@ -493,6 +569,7 @@
     projection = PROJECTIONS[region.projection || "azimuthal"]();
     path.projection(projection);
     buildCountries(region, S.features);
+    labelLayer.style("--label-size", `${region.labelSize || 12}px`);
     svg.call(zoom.transform, d3.zoomIdentity);
 
     // Menu texts and the modes this region offers.
@@ -500,8 +577,8 @@
     $("regionTitle").textContent = region.title;
     $("typeDesc").textContent = `Type every ${noun} before time runs out.`;
     $("clickDesc").textContent = `We name a ${noun}, you click it. 3 tries each.`;
-    $("answerLabel").textContent = `Enter ${noun}:`;
-    el.answer.placeholder = `e.g. ${region.countries[0].name}`;
+    el.answer.placeholder = `Type a ${noun}…`;
+    el.answer.setAttribute("aria-label", `Type a ${noun}`);
     const clickOk = region.modes.includes("click");
     const clickInput = document.querySelector('input[name="mode"][value="click"]');
     clickInput.disabled = !clickOk;

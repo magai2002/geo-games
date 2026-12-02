@@ -17,10 +17,12 @@ The World quiz uses the UN's 193 members plus Vatican City, Palestine, Kosovo an
 
 | Mode | How it works | Time |
 |---|---|---|
-| **Name them all** | Type names; correct answers are accepted instantly and fill in on the map. Common alternatives work (`UK`, `Czech Republic`, `Ivory Coast`, `Burma`, `UAE`, `St Lucia`…). | see above |
-| **Find on the map** | A place is named; click it. 3 tries each: green = 1st try, yellow = 2nd, orange = 3rd, red = missed (the right one flashes). | see above |
+| **Name them all** | Type names; correct answers are accepted instantly, fill in on the map and get their name written on them (there's no answer list, so the alphabet gives nothing away). Common alternatives work (`UK`, `Czech Republic`, `Ivory Coast`, `Burma`, `UAE`, `St Lucia`…). | see above |
+| **Find on the map** | A place is named; click it (or **Skip** / Space to come back to it later). 3 tries each: green = 1st try, yellow = 2nd, orange = 3rd, red = missed (the right one flashes). | see above |
 
 Each mode can be played on a **bordered** map or a **borderless** map (just the coastline silhouette — the hard variant, with its own best score). Places too small to click (microstates, small island nations, Rhode Island, Delaware…) get circle markers — the size cut-off is set per region; on the borderless map the markers are invisible but still clickable. Scroll/pinch to zoom, drag to pan.
+
+When a quiz ends, every name is written on the map (missed ones in red) — use **View map** to study it. Names keep the same on-screen size when zooming, so zoom in to separate crowded ones.
 
 Best scores are kept in the browser (`localStorage`) per region × mode × map style.
 

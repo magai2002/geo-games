@@ -132,6 +132,7 @@
   // fit         lon/lat points the map is fitted to; default: all features
   // modes       quiz modes offered (default: both)
   // markerKm2   places smaller than this get a circle marker
+  // labelSize   font size (px) of the names written on the map (default 12)
   // groups      optional headings for the answer list (name -> places)
   const R = {
     europe: {
@@ -173,7 +174,7 @@
       rotate: [-10, 0],
       timeLimits: { type: 15 * 60 },
       modes: ["type"],
-      markerKm2: 4000, markerRadius: 4,
+      markerKm2: 4000, markerRadius: 4, labelSize: 10,
       groups: { Europe: EUROPE, Asia: ASIA, Africa: AFRICA, Americas: AMERICAS, Oceania: OCEANIA },
       countries: [...EUROPE, ...ASIA, ...AFRICA, ...AMERICAS, ...OCEANIA],
     },
